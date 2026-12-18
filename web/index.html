@@ -39,7 +39,7 @@ kbd{background:var(--panel);border-radius:5px;padding:1px 7px;font:700 14px Barl
     <button id="bR" aria-label="Derecha">▶</button>
     <button id="bS" class="alt">Jugar</button>
   </div>
-  <p class="help"><kbd>←</kbd> <kbd>→</kbd> moverse · <kbd>↑</kbd> saltar (las rasantes pasan por abajo) · <kbd>↓</kbd> agacharse (las altas pasan por arriba) · <kbd>Espacio</kbd> empezar. Mirá la carrera del pateador y la mira roja: ahí va la pelota.</p>
+  <p class="help"><kbd>←</kbd> <kbd>→</kbd> moverse · <kbd>↑</kbd> saltar (las rasantes pasan por abajo) · <kbd>↓</kbd> agacharse (las altas pasan por arriba) · <kbd>Espacio</kbd> empezar. No hay aviso: la pelota sale rápida desde el primer penal, reaccioná cuando patea.</p>
 </main>
 <script>
 {
@@ -138,9 +138,9 @@ function nuevo(){
   s.p={tx,ty,t:0,dur:72/v,av,av0:av,curva:rnd(-40,40),giro:0};
 }
 
-// velocidad: crece un 4,5% por penal hasta x3
+// velocidad: arranca rápido (x2) y sube un 3% por penal hasta x3
 const VMAX=3;
-function vel(){return Math.min(VMAX,Math.pow(1.045,s?s.pen:0))}
+function vel(){return Math.min(VMAX,2*Math.pow(1.03,s?s.pen:0))}
 
 function decir(t,col){s.msg=t;s.mc=col;s.mt=80}
 
@@ -354,12 +354,6 @@ function drawPelota(){
     return;
   }
   if(p.av>0){
-    const m=p.av0*.75;
-    if(p.av<m){ // mira: hacia dónde patea
-      const a=Math.min(1,(m-p.av)/8);
-      c.globalAlpha=a;c.setLineDash([4,3]);O(p.tx,p.ty,13,13,null,'#ff3030',2.5);c.setLineDash([]);
-      L([p.tx-6,p.ty,p.tx+6,p.ty],'#ff3030',2);L([p.tx,p.ty-6,p.tx,p.ty+6],'#ff3030',2);c.globalAlpha=1;
-    }
     O(W/2+3,SPOT_Y+8,14,4,'rgba(0,0,0,.35)');pelota(W/2,SPOT_Y,13,0);return;
   }
   const b=posPelota(p,p.t/p.dur);

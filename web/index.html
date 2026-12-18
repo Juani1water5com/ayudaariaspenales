@@ -127,6 +127,7 @@ function inicio(){reset();s.estado='inicio'}
 
 function nuevo(){
   s.pen++;
+  const v=vel(),av=Math.round(48/Math.sqrt(v));
   const r=Math.random();
   let tx;
   if(r<.42)tx=s.x+rnd(-18,18);
@@ -134,8 +135,12 @@ function nuevo(){
   else tx=pick([AI-50,AD+50]);
   const t=Math.random();
   const ty=t<.3?rnd(197,214):t<.65?rnd(240,295):rnd(320,336); // alta / media / rasante
-  s.p={tx,ty,t:0,dur:Math.max(30,72-s.pen*1.8),av:48,curva:rnd(-40,40),giro:0};
+  s.p={tx,ty,t:0,dur:72/v,av,av0:av,curva:rnd(-40,40),giro:0};
 }
+
+// velocidad: crece un 4,5% por penal hasta x3
+const VMAX=3;
+function vel(){return Math.min(VMAX,Math.pow(1.045,s?s.pen:0))}
 
 function decir(t,col){s.msg=t;s.mc=col;s.mt=80}
 
@@ -306,7 +311,7 @@ function drawPateador(){
   const p=s.p;
   // carrera: arranca atrás a la izquierda y llega a la pelota
   let k=1;
-  if(p&&p.av>0)k=1-p.av/48;
+  if(p&&p.av>0)k=1-p.av/p.av0;
   else if(!p&&!s.post)k=0;
   const px=lerp(270,368,k),py=lerp(610,575,k);
   const corre=p&&p.av>0, patea=p&&p.av<=0&&p.t<10;
@@ -349,8 +354,9 @@ function drawPelota(){
     return;
   }
   if(p.av>0){
-    if(p.av<36){ // mira: hacia dónde patea
-      const a=Math.min(1,(36-p.av)/10);
+    const m=p.av0*.75;
+    if(p.av<m){ // mira: hacia dónde patea
+      const a=Math.min(1,(m-p.av)/8);
       c.globalAlpha=a;c.setLineDash([4,3]);O(p.tx,p.ty,13,13,null,'#ff3030',2.5);c.setLineDash([]);
       L([p.tx-6,p.ty,p.tx+6,p.ty],'#ff3030',2);L([p.tx,p.ty-6,p.tx,p.ty+6],'#ff3030',2);c.globalAlpha=1;
     }
@@ -370,6 +376,13 @@ function hud(){
   T('Racha: x'+s.racha,325,H-21,f,'#ffd166','left');
   T('Atajadas: '+'●'.repeat(s.ata)+'○'.repeat(MAXA-s.ata),445,H-21,f,'#ff6b6b','left');
   T('Récord: '+rec,W-15,H-21,f,'#b8d4f0','right');
+  if(s.estado==='jugando'){ // velocímetro
+    const v=vel(),k=(v-1)/(VMAX-1);
+    c.fillStyle='rgba(8,25,48,.75)';c.fillRect(12,196,150,34);
+    c.fillStyle='rgba(255,255,255,.15)';c.fillRect(20,218,134,6);
+    c.fillStyle=k<.5?'#7dff7d':k<.8?'#ffd166':'#ff4d4d';c.fillRect(20,218,134*k,6);
+    T('Velocidad x'+v.toFixed(1),20,207,'bold 13px Barlow, sans-serif','#fff','left');
+  }
   if(s.mt>0&&s.estado==='jugando'){
     const a=Math.min(1,s.mt/15);c.globalAlpha=a;
     T(s.msg,W/2+2,437,'32px Anton, Impact, sans-serif','rgba(0,0,0,.7)');

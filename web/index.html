@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ayudá a Arias a no atajar penales</title>
+<meta name="claude:search" content="Juego arcade de penales en el navegador: manejás al arquero número 21 de Racing y tenés que esquivar la pelota, saltando, agachándote o corriéndote, para que sea gol. Cada gol suma puntos con racha y cada atajada resta; con tres atajadas perdés. Estadio nocturno celeste y blanco con hinchada, arco con red en perspectiva y pateador animado, dibujado en canvas, con teclado y botones táctiles.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Barlow:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#6cace4,#0b2340);--ink:light-dark(#0b2340,#eaf4ff);--panel:light-dark(#ffffff,#10294a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip;min-height:100vh}
+main{max-width:960px;margin:0 auto;padding:16px}
+h1{font:400 clamp(32px,6vw,52px)/1.05 Anton,Impact,sans-serif;margin:8px 0 4px;letter-spacing:.5px}
+p.sub{margin:0 0 14px;font-weight:500}
+.frame{background:var(--panel);border-radius:14px;padding:8px;box-shadow:0 10px 30px #0004}
+canvas{display:block;width:100%;aspect-ratio:4/3;height:auto;border-radius:8px;touch-action:none}
+.pad{display:flex;gap:10px;justify-content:center;margin-top:12px;flex-wrap:wrap}
+.pad button{min-width:76px;min-height:56px;font:700 18px Barlow,sans-serif;border:0;border-radius:12px;background:#0b2340;color:#fff;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:none}
+.pad button.alt{background:#fff;color:#0b2340}
+:root[data-theme=dark] .pad button:not(.alt){background:#6cace4;color:#0b2340}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .pad button:not(.alt){background:#6cace4;color:#0b2340}}
+.pad button:focus-visible{outline:3px solid #ffd166;outline-offset:2px}
+.help{margin-top:12px;font-size:15px}
+kbd{background:var(--panel);border-radius:5px;padding:1px 7px;font:700 14px Barlow,sans-serif}
+</style>
+</head>
+<body>
+<main>
+  <h1>Ayudá a Arias a no atajar penales</h1>
+  <p class="sub">Sos el 21 de Racing. Cada gol suma, cada atajada resta. Con 3 atajadas, quedás afuera.</p>
+  <div class="frame"><canvas id="cv" aria-label="Juego de penales"></canvas></div>
+  <div class="pad">
+    <button id="bL" aria-label="Izquierda">◀</button>
+    <button id="bU" aria-label="Saltar">▲</button>
+    <button id="bD" aria-label="Agacharse">▼</button>
+    <button id="bR" aria-label="Derecha">▶</button>
+    <button id="bS" class="alt">Jugar</button>
+  </div>
+  <p class="help"><kbd>←</kbd> <kbd>→</kbd> moverse · <kbd>↑</kbd> saltar (las rasantes pasan por abajo) · <kbd>↓</kbd> agacharse (las altas pasan por arriba) · <kbd>Espacio</kbd> empezar. Mirá la carrera del pateador y la mira roja: ahí va la pelota.</p>
+</main>
+<script>
+{
+const W=800,H=600;
+// arco en proporción real (7,32 × 2,44 m ≈ 3:1)
+const AI=160,AD=640,TR=185,LN=345,SPOT_Y=540;
+const VEL=6.5,GRAV=.5,SALTO=10.5,PG=100,PA=-250,MAXA=3;
+const MG=["¡GOOOL! Arias ni se enteró","¡Fiel a su estilo!","¡Gol! La hinchada ya lo sabía","¡Adentro! Arias saluda a la tribuna","¡Gol! Ni lo vio pasar","¡Clásico de Arias!"];
+const MA=["¡¿QUÉ HACÉS ATAJANDO?!","¡Atajaste! Eso no es de Arias","¡NOOO! ¡Era gol!","¿Quién sos? ¿Dibu?","¡Atajada! Te bajan puntos"];
+const MF=["Afuera... ni el pateador quiso","¡Al tercer anillo!","Se fue desviada"];
+const cv=document.getElementById('cv');
+const DPR=Math.min(2,window.devicePixelRatio||1);
+cv.width=W*DPR;cv.height=H*DPR;
+const c=cv.getContext('2d');c.scale(DPR,DPR);
+const keys=new Set();
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+const rnd=(a,b)=>a+Math.random()*(b-a);
+const lerp=(a,b,t)=>a+(b-a)*t;
+let rec=0;try{rec=+localStorage.getItem('arias-record')||0}catch(e){}
+let s,frameN=0;
+
+/* ---------- fondo estático (estadio, césped, líneas) ---------- */
+const bg=document.createElement('canvas');bg.width=W*DPR;bg.height=H*DPR;
+{
+  const b=bg.getContext('2d');b.scale(DPR,DPR);
+  // cielo nocturno
+  let g=b.createLinearGradient(0,0,0,170);g.addColorStop(0,'#050d1c');g.addColorStop(1,'#13294a');
+  b.fillStyle=g;b.fillRect(0,0,W,170);
+  // tribunas en gradas
+  for(let row=0;row<9;row++){
+    const y=22+row*15;
+    b.fillStyle=row%2?'#1b3558':'#203d64';b.fillRect(0,y,W,15);
+    for(let i=0;i<110;i++){
+      const x=i*7.4+((row*13)%7)+Math.random()*2;
+      const col=Math.random();
+      b.fillStyle=col<.45?'#6cace4':col<.8?'#f4f7fb':col<.9?'#0b2340':'#e0ac69';
+      b.fillRect(x,y+6,5,8);                       // torso
+      b.fillStyle=['#e0ac69','#c68642','#8d5524','#f1c27d'][i%4];
+      b.beginPath();b.arc(x+2.5,y+4,2.4,0,7);b.fill(); // cabeza
+    }
+  }
+  // banderas
+  const flag=(x,w,t)=>{b.fillStyle='#6cace4';b.fillRect(x,40,w,34);b.fillStyle='#fff';b.fillRect(x,51,w,12);
+    b.fillStyle='#0b2340';b.font='bold 13px Barlow, sans-serif';b.textAlign='center';b.textBaseline='middle';b.fillText(t,x+w/2,57.5)};
+  flag(60,150,'LA ACADEMIA');flag(330,140,'RACING CLUB');flag(590,150,'EL CILINDRO');
+  // reflectores
+  for(const lx of [40,760]){
+    const rg=b.createRadialGradient(lx,10,2,lx,10,140);rg.addColorStop(0,'rgba(255,255,230,.85)');rg.addColorStop(.2,'rgba(255,255,220,.25)');rg.addColorStop(1,'rgba(255,255,220,0)');
+    b.fillStyle=rg;b.fillRect(0,0,W,170);
+  }
+  // carteles de publicidad
+  b.fillStyle='#0b2340';b.fillRect(0,158,W,27);
+  ['ACADEMIA','AVELLANEDA','1903','ACADEMIA','AVELLANEDA','1903'].forEach((t,i)=>{
+    b.fillStyle=i%2?'#6cace4':'#fff';b.font='bold 15px Barlow, sans-serif';b.textAlign='center';b.textBaseline='middle';b.fillText(t,67+i*133,172);
+  });
+  // césped con franjas en perspectiva
+  const VX=400,VY=-500,TOP=185;
+  for(let i=-12;i<12;i++){
+    const xb1=400+i*90,xb2=xb1+90;
+    const at=(xb)=>VX+(xb-VX)*(TOP-VY)/(H-VY);
+    b.fillStyle=i%2?'#2f8a3c':'#37984a';
+    b.beginPath();b.moveTo(at(xb1),TOP);b.lineTo(at(xb2),TOP);b.lineTo(xb2,H);b.lineTo(xb1,H);b.fill();
+  }
+  g=b.createLinearGradient(0,TOP,0,H);g.addColorStop(0,'rgba(0,20,10,.35)');g.addColorStop(1,'rgba(0,0,0,0)');
+  b.fillStyle=g;b.fillRect(0,TOP,W,H-TOP);
+  // textura
+  for(let i=0;i<2500;i++){b.fillStyle=Math.random()<.5?'rgba(255,255,255,.04)':'rgba(0,0,0,.06)';b.fillRect(Math.random()*W,TOP+Math.random()*(H-TOP),1,2)}
+  // líneas de cal
+  b.strokeStyle='rgba(255,255,255,.9)';b.lineWidth=3;b.lineCap='round';
+  const L=(p)=>{b.beginPath();b.moveTo(p[0],p[1]);for(let i=2;i<p.length;i+=2)b.lineTo(p[i],p[i+1]);b.stroke()};
+  L([0,LN,W,LN]);
+  L([AI-75,LN,AI-90,410,AD+90,410,AD+75,LN]);          // área chica
+  L([AI-230,LN,AI-300,H]);L([AD+230,LN,AD+300,H]);     // área grande
+  b.fillStyle='#fff';b.beginPath();b.ellipse(400,SPOT_Y+4,7,3.5,0,0,7);b.fill(); // punto penal
+}
+
+/* ---------- estado ---------- */
+function reset(){
+  s={estado:'jugando',pts:0,ata:0,goles:0,racha:0,pen:0,
+     x:W/2,jy:0,vy:0,ag:false,paso:0,mov:0,
+     p:null,post:null,red:0,redX:W/2,redY:260,
+     msg:'',mc:'#fff',mt:0,esp:60};
+}
+function inicio(){reset();s.estado='inicio'}
+
+function nuevo(){
+  s.pen++;
+  const r=Math.random();
+  let tx;
+  if(r<.42)tx=s.x+rnd(-18,18);
+  else if(r<.93)tx=rnd(AI+18,AD-18);
+  else tx=pick([AI-50,AD+50]);
+  const t=Math.random();
+  const ty=t<.3?rnd(197,214):t<.65?rnd(240,295):rnd(320,336); // alta / media / rasante
+  s.p={tx,ty,t:0,dur:Math.max(30,72-s.pen*1.8),av:48,curva:rnd(-40,40),giro:0};
+}
+
+function decir(t,col){s.msg=t;s.mc=col;s.mt=80}
+
+/* ---------- arquero: pose y caja de colisión ---------- */
+function pose(){
+  const sq=s.ag&&s.jy===0?1:0, aire=s.jy>0;
+  const fy=LN-s.jy, x=s.x;
+  const hip=fy-(sq?32:58), sh=hip-(sq?36:46), head=sh-15;
+  const run=Math.sin(s.paso)*(s.mov?1:0);
+  let hands;
+  if(aire)hands=[[x-30,sh-42],[x+30,sh-42]];        // brazos arriba al saltar
+  else if(sq)hands=[[x-36,sh+20],[x+36,sh+20]];
+  else hands=[[x-42,sh+28],[x+42,sh+28]];           // posición de espera
+  const top=Math.min(head-12,hands[0][1]-8);
+  return {x,fy,hip,sh,head,hands,sq,aire,run,box:[x-50,top,x+50,fy]};
+}
+
+function chocaBola(bx,by,br){
+  const P=pose();
+  // cuerpo
+  const body=[P.x-19,P.head-12,P.x+19,P.fy];
+  const hit=(r)=>bx+br>r[0]&&bx-br<r[2]&&by+br>r[1]&&by-br<r[3];
+  if(hit(body))return true;
+  // manos y antebrazos
+  for(const [hx,hy] of P.hands){
+    if(Math.hypot(bx-hx,by-hy)<br+9)return true;
+    const mx=(hx+P.x)/2,my=(hy+P.sh)/2;
+    if(Math.hypot(bx-mx,by-my)<br+7)return true;
+  }
+  return false;
+}
+
+/* ---------- pelota ---------- */
+function posPelota(p,t){
+  const x=lerp(W/2,p.tx,t)+p.curva*Math.sin(Math.PI*t);
+  const y=lerp(SPOT_Y,p.ty,t)-70*t*(1-t);
+  const r=lerp(13,7,t);
+  const sx=lerp(W/2,p.tx,t)+p.curva*Math.sin(Math.PI*t), sy=lerp(SPOT_Y+6,LN,t);
+  return {x,y,r,sx,sy};
+}
+
+function resolver(){
+  const p=s.p,b=posPelota(p,1);
+  if(!(b.x>AI+4&&b.x<AD-4)||b.y-b.r<TR){
+    decir(pick(MF),'#dddddd');s.racha=0;
+    s.post={tipo:'afuera',x:b.x,y:b.y,r:b.r,vx:(b.x<W/2?-3:3),vy:-2,t:0};
+  }else if(chocaBola(b.x,b.y,b.r)){
+    s.ata++;s.racha=0;s.pts+=PA;decir(pick(MA)+'  ('+PA+')','#ff4d4d');
+    s.post={tipo:'atajada',x:b.x,y:b.y,r:b.r,vx:(b.x-s.x)*.12+rnd(-2,2),vy:-4,t:0};
+    if(s.ata>=MAXA)s.estado='fin';
+  }else{
+    s.goles++;s.racha++;const bo=PG*s.racha;s.pts+=bo;decir(pick(MG)+'  (+'+bo+')','#7dff7d');
+    s.post={tipo:'gol',x:b.x,y:b.y,r:b.r,vx:0,vy:0,t:0};
+    s.red=1;s.redX=b.x;s.redY=b.y;
+  }
+  if(s.pts>rec){rec=s.pts;try{localStorage.setItem('arias-record',rec)}catch(e){}}
+  s.p=null;s.esp=60;
+}
+
+/* ---------- lógica ---------- */
+function update(){
+  frameN++;
+  if(s.red>0)s.red=Math.max(0,s.red-.03);
+  if(s.post){
+    const q=s.post;q.t++;
+    if(q.tipo==='gol'){q.y+=.4;q.r*=.995}
+    else{q.x+=q.vx;q.y+=q.vy;q.vy+=.35;if(q.tipo==='atajada'){q.r*=1.012}}
+    if(q.t>55)s.post=null;
+  }
+  if(s.estado!=='jugando')return;
+  let dx=0;
+  if(keys.has('L'))dx-=VEL;
+  if(keys.has('R'))dx+=VEL;
+  if(s.jy>0)dx*=.55;                      // en el aire se mueve menos
+  s.x=Math.max(AI+20,Math.min(AD-20,s.x+dx));
+  s.mov=dx!==0&&s.jy===0?1:0;
+  if(s.mov)s.paso+=.35;
+  if(keys.has('U')&&s.jy===0&&!s.ag){s.vy=SALTO}
+  if(s.jy>0||s.vy>0){s.jy+=s.vy;s.vy-=GRAV;if(s.jy<=0){s.jy=0;s.vy=0}}
+  s.ag=keys.has('D')&&s.jy===0;
+  if(s.mt>0)s.mt--;
+  if(!s.p){if(!s.post&&--s.esp<=0)nuevo();return}
+  const p=s.p;
+  if(p.av>0){p.av--;return}
+  p.t++;p.giro+=.35;
+  if(p.t>=p.dur)resolver();
+}
+
+/* ---------- dibujo ---------- */
+function L(pts,col,w){c.beginPath();c.moveTo(pts[0],pts[1]);for(let i=2;i<pts.length;i+=2)c.lineTo(pts[i],pts[i+1]);c.strokeStyle=col;c.lineWidth=w;c.lineCap='round';c.lineJoin='round';c.stroke()}
+function O(x,y,rx,ry,fill,stroke,lw){c.beginPath();c.ellipse(x,y,rx,ry,0,0,Math.PI*2);if(fill){c.fillStyle=fill;c.fill()}if(stroke){c.lineWidth=lw||1.5;c.strokeStyle=stroke;c.stroke()}}
+function T(t,x,y,font,col,al){c.font=font;c.fillStyle=col;c.textAlign=al||'center';c.textBaseline='middle';c.fillText(t,x,y)}
+
+const BK={l:AI+30,r:AD-30,t:TR+22,b:LN-34};   // fondo del arco
+function redPt(x,y){            // deformación de la red cuando entra la pelota
+  if(!s.red)return [x,y];
+  const d=Math.hypot(x-s.redX,y-s.redY),k=s.red*Math.exp(-d*d/2600)*14;
+  return [x+(x-s.redX)*k*.02,y-k];
+}
+function drawArco(){
+  c.strokeStyle='rgba(235,240,245,.55)';c.lineWidth=1;
+  c.beginPath();
+  // red del fondo
+  for(let i=0;i<=24;i++){const x=lerp(BK.l,BK.r,i/24);for(let j=0;j<=12;j++){const y=lerp(BK.t,BK.b,j/12);const [px,py]=redPt(x,y);j?c.lineTo(px,py):c.moveTo(px,py)}}
+  for(let j=0;j<=12;j++){const y=lerp(BK.t,BK.b,j/12);for(let i=0;i<=24;i++){const x=lerp(BK.l,BK.r,i/24);const [px,py]=redPt(x,y);i?c.lineTo(px,py):c.moveTo(px,py)}}
+  // redes laterales y techo
+  for(let k=0;k<=6;k++){const t=k/6;
+    c.moveTo(lerp(AI,BK.l,t),lerp(TR,BK.t,t));c.lineTo(lerp(AI,BK.l,t),lerp(LN,BK.b,t));
+    c.moveTo(lerp(AD,BK.r,t),lerp(TR,BK.t,t));c.lineTo(lerp(AD,BK.r,t),lerp(LN,BK.b,t));
+  }
+  for(let j=0;j<=10;j++){const t=j/10;
+    c.moveTo(AI,lerp(TR,LN,t));c.lineTo(BK.l,lerp(BK.t,BK.b,t));
+    c.moveTo(AD,lerp(TR,LN,t));c.lineTo(BK.r,lerp(BK.t,BK.b,t));
+  }
+  for(let i=0;i<=24;i++){c.moveTo(lerp(AI,AD,i/24),TR);c.lineTo(lerp(BK.l,BK.r,i/24),BK.t)}
+  c.stroke();
+  // soportes del fondo
+  L([AI,LN,BK.l,BK.b,BK.r,BK.b,AD,LN],'rgba(220,220,220,.7)',2);
+  L([BK.l,BK.b,BK.l,BK.t,BK.r,BK.t,BK.r,BK.b],'rgba(220,220,220,.6)',2);
+}
+function drawPalos(){
+  // sombra del arco en el césped
+  c.fillStyle='rgba(0,0,0,.18)';c.fillRect(AI,LN+2,AD-AI,6);
+  L([AI,LN,AI,TR,AD,TR,AD,LN],'#e9edf1',10);
+  L([AI-3,LN,AI-3,TR-3,AD+3,TR-3,AD+3,LN],'#ffffff',3);
+}
+
+function drawArias(){
+  const P=pose(),x=P.x;
+  const skin='#c99064',kit='#d8ff3a',kitD='#a9cc1f',dark='#14161a';
+  // sombra en el piso
+  const sh=1/(1+s.jy/60);
+  O(x,LN+3,34*sh,6*sh,'rgba(0,0,0,.35)');
+  // piernas
+  const kneeY=P.sq?P.fy-18:P.fy-30, kx=P.sq?26:15, r=P.run*5;
+  for(const sd of [-1,1]){
+    const hx=x+sd*9,kx2=x+sd*kx+(sd<0?r:-r),fx=x+sd*(P.sq?22:14)+(sd<0?-r:r);
+    const fyy=P.aire?P.fy-6:P.fy;
+    L([hx,P.hip,kx2,kneeY],dark,12);                 // muslo (short largo)
+    L([kx2,kneeY,fx,fyy-6],kit,10);                  // media
+    L([fx-4*sd*-1,fyy-2,fx+6*sd,fyy-2],'#111',7);     // botín
+  }
+  // short
+  c.fillStyle=dark;c.beginPath();c.moveTo(x-17,P.hip-6);c.lineTo(x+17,P.hip-6);c.lineTo(x+19,P.hip+12);c.lineTo(x-19,P.hip+12);c.fill();
+  // brazos
+  for(const [i,[hx,hy]] of P.hands.entries()){
+    const sd=i?1:-1,ex=lerp(x+sd*17,hx,.5)+sd*6,ey=lerp(P.sh+4,hy,.5)+(P.aire?0:4);
+    L([x+sd*16,P.sh+4,ex,ey],kitD,10);L([ex,ey,hx,hy],kit,9);
+    O(hx,hy,8,9,'#f2f2f2','#555',1.5);               // guante
+    L([hx-4,hy-6,hx+4,hy-6],'#6cace4',2);
+  }
+  // torso
+  const g=c.createLinearGradient(x-20,0,x+20,0);g.addColorStop(0,kitD);g.addColorStop(.4,kit);g.addColorStop(1,kitD);
+  c.fillStyle=g;c.beginPath();c.moveTo(x-19,P.sh);c.lineTo(x+19,P.sh);c.lineTo(x+16,P.hip-4);c.lineTo(x-16,P.hip-4);c.closePath();c.fill();
+  c.strokeStyle='rgba(0,0,0,.35)';c.lineWidth=1;c.stroke();
+  L([x-7,P.sh+1,x,P.sh+7,x+7,P.sh+1],dark,2.5);          // cuello en V
+  T('21',x,(P.sh+P.hip)/2+2,'bold '+(P.sq?14:17)+'px Barlow, sans-serif','#0b2340');
+  // cabeza
+  L([x,P.sh,x,P.head+8],skin,8);
+  O(x,P.head,10,12,skin,'rgba(0,0,0,.4)',1);
+  c.fillStyle='#2a1a10';c.beginPath();c.ellipse(x,P.head-6,10.5,7,0,Math.PI,0);c.fill();   // pelo
+  c.fillStyle='rgba(42,26,16,.7)';c.beginPath();c.ellipse(x,P.head+6,8,5,0,0,Math.PI);c.fill(); // barba
+  O(x-3.5,P.head-1,1.3,1.3,'#111');O(x+3.5,P.head-1,1.3,1.3,'#111');
+  T('ARIAS',x,LN+16,'bold 12px Barlow, sans-serif','rgba(255,255,255,.85)');
+}
+
+function drawPateador(){
+  const p=s.p;
+  // carrera: arranca atrás a la izquierda y llega a la pelota
+  let k=1;
+  if(p&&p.av>0)k=1-p.av/48;
+  else if(!p&&!s.post)k=0;
+  const px=lerp(270,368,k),py=lerp(610,575,k);
+  const corre=p&&p.av>0, patea=p&&p.av<=0&&p.t<10;
+  const ph=frameN*.45;
+  const sc=1.25;
+  c.save();c.translate(px,py);c.scale(sc,sc);
+  O(0,22,26,7,'rgba(0,0,0,.3)');
+  // piernas
+  const a=corre?Math.sin(ph)*12:0;
+  L([-7,-8,-9+a,20],'#e0ac69',8);
+  L([7,-8,patea?24:9-a,patea?6:20],'#e0ac69',8);
+  O(-9+a,21,6,4,'#111');O(patea?26:9-a,patea?7:21,6,4,'#111');
+  // short y camiseta (de espaldas)
+  c.fillStyle='#111';c.fillRect(-15,-20,30,14);
+  c.fillStyle='#c0392b';c.beginPath();c.moveTo(-18,-62);c.lineTo(18,-62);c.lineTo(15,-18);c.lineTo(-15,-18);c.fill();
+  T('9',0,-40,'bold 20px Barlow, sans-serif','#fff');
+  L([-17,-58,-26,-34+(corre?-a:0)],'#c0392b',8);L([17,-58,26,-34+(corre?a:0)],'#c0392b',8);
+  O(0,-72,10,11,'#e0ac69');c.fillStyle='#3b2416';c.beginPath();c.ellipse(0,-74,10.5,10,0,Math.PI*.9,Math.PI*2.1);c.fill();
+  c.restore();
+}
+
+function pelota(x,y,r,giro){
+  const g=c.createRadialGradient(x-r*.35,y-r*.4,r*.1,x,y,r);g.addColorStop(0,'#fff');g.addColorStop(.7,'#e6e6e6');g.addColorStop(1,'#9a9a9a');
+  O(x,y,r,r,g);
+  c.save();c.beginPath();c.arc(x,y,r,0,7);c.clip();
+  c.fillStyle='#1b1b1b';
+  for(let i=0;i<5;i++){const a=giro+i*Math.PI*2/5;O(x+Math.cos(a)*r*.75,y+Math.sin(a)*r*.75,r*.28,r*.28,'#1b1b1b')}
+  O(x,y,r*.3,r*.3,'#1b1b1b');
+  c.restore();
+  O(x,y,r,r,null,'rgba(0,0,0,.5)',1);
+}
+
+function drawPelota(){
+  const p=s.p;
+  if(!p){
+    if(s.post){const q=s.post;
+      if(q.tipo==='gol')O(q.x,LN-2,q.r,q.r*.3,'rgba(0,0,0,.25)');
+      pelota(q.x,q.y,q.r,q.t*.3)}
+    else if(s.estado!=='fin'){O(W/2+3,SPOT_Y+8,14,4,'rgba(0,0,0,.35)');pelota(W/2,SPOT_Y,13,0)}
+    return;
+  }
+  if(p.av>0){
+    if(p.av<36){ // mira: hacia dónde patea
+      const a=Math.min(1,(36-p.av)/10);
+      c.globalAlpha=a;c.setLineDash([4,3]);O(p.tx,p.ty,13,13,null,'#ff3030',2.5);c.setLineDash([]);
+      L([p.tx-6,p.ty,p.tx+6,p.ty],'#ff3030',2);L([p.tx,p.ty-6,p.tx,p.ty+6],'#ff3030',2);c.globalAlpha=1;
+    }
+    O(W/2+3,SPOT_Y+8,14,4,'rgba(0,0,0,.35)');pelota(W/2,SPOT_Y,13,0);return;
+  }
+  const b=posPelota(p,p.t/p.dur);
+  O(b.sx,b.sy,b.r*1.1,b.r*.35,'rgba(0,0,0,.3)');
+  pelota(b.x,b.y,b.r,p.giro);
+}
+
+function hud(){
+  const gr=c.createLinearGradient(0,H-44,0,H);gr.addColorStop(0,'rgba(11,35,64,.85)');gr.addColorStop(1,'#0b2340');
+  c.fillStyle=gr;c.fillRect(0,H-44,W,44);
+  const f='bold 16px Barlow, sans-serif';
+  T('PUNTOS: '+s.pts,15,H-21,'bold 19px Barlow, sans-serif','#fff','left');
+  T('Goles: '+s.goles,215,H-21,f,'#7dff7d','left');
+  T('Racha: x'+s.racha,325,H-21,f,'#ffd166','left');
+  T('Atajadas: '+'●'.repeat(s.ata)+'○'.repeat(MAXA-s.ata),445,H-21,f,'#ff6b6b','left');
+  T('Récord: '+rec,W-15,H-21,f,'#b8d4f0','right');
+  if(s.mt>0&&s.estado==='jugando'){
+    const a=Math.min(1,s.mt/15);c.globalAlpha=a;
+    T(s.msg,W/2+2,437,'32px Anton, Impact, sans-serif','rgba(0,0,0,.7)');
+    T(s.msg,W/2,435,'32px Anton, Impact, sans-serif',s.mc);
+    c.globalAlpha=1;
+  }
+}
+
+function cartel(t,lines){
+  c.fillStyle='rgba(8,25,48,.93)';c.fillRect(110,150,W-220,310);
+  c.lineWidth=4;c.strokeStyle='#6cace4';c.strokeRect(110,150,W-220,310);
+  T(t,W/2,198,'30px Anton, Impact, sans-serif','#6cace4');
+  lines.forEach((l,i)=>T(l,W/2,258+i*32,'bold 20px Barlow, sans-serif','#fff'));
+}
+
+function draw(){
+  c.drawImage(bg,0,0,W,H);
+  drawArco();
+  // la pelota que entró va detrás del arquero; la que viene, delante
+  if(s.post&&s.post.tipo==='gol')drawPelota();
+  drawArias();
+  drawPalos();
+  if(!(s.post&&s.post.tipo==='gol'))drawPelota();
+  drawPateador();
+  hud();
+  if(s.estado==='inicio')cartel('AYUDÁ A ARIAS A NO ATAJAR PENALES',['Cada gol suma. Cada atajada RESTA.','← → moverse  ↑ saltar  ↓ agacharse','','Espacio o «Jugar» para empezar']);
+  else if(s.estado==='fin')cartel('¡ATAJASTE 3 PENALES!',['Racing pidió el ADN: no sos Arias.','Puntos: '+s.pts+'   Goles recibidos: '+s.goles,'Récord: '+rec,'','Espacio o «Jugar» para revancha']);
+}
+
+/* ---------- controles ---------- */
+function start(){if(s.estado!=='jugando')reset()}
+const KM={ArrowLeft:'L',ArrowRight:'R',ArrowDown:'D',ArrowUp:'U'};
+addEventListener('keydown',e=>{
+  if(KM[e.key]){keys.add(KM[e.key]);e.preventDefault()}
+  if(e.key===' '){e.preventDefault();start()}
+});
+addEventListener('keyup',e=>{if(KM[e.key])keys.delete(KM[e.key])});
+addEventListener('blur',()=>keys.clear());
+for(const [id,k] of [['bL','L'],['bR','R'],['bD','D'],['bU','U']]){
+  const b=document.getElementById(id);
+  b.addEventListener('pointerdown',e=>{e.preventDefault();keys.add(k)});
+  for(const ev of ['pointerup','pointerleave','pointercancel'])b.addEventListener(ev,()=>keys.delete(k));
+}
+document.getElementById('bS').addEventListener('click',start);
+
+let last=0,acc=0;
+function frame(ts){
+  if(!last)last=ts;acc+=Math.min(100,ts-last);last=ts;
+  while(acc>=16.67){update();acc-=16.67}
+  draw();requestAnimationFrame(frame);
+}
+function boot(d){
+  inicio();
+  if(d&&d.s&&d.s.estado){Object.assign(s,d.s);s.p=null;s.post=null;s.esp=60;s.jy=0;s.vy=0}
+  window.claude?.hot?.snapshot?.(()=>({s}));
+  requestAnimationFrame(frame);
+}
+window.claude?.hot?.ready?window.claude.hot.ready(boot):boot(window.claude?.hot?.data??{});
+}
+</script>
+</body>
+</html>
